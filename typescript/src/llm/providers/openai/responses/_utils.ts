@@ -32,7 +32,8 @@ import type { OpenAIModelId } from "@/llm/providers/openai/model-id";
 import type { Usage } from "@/llm/responses/usage";
 import type { ToolSchema, Tools } from "@/llm/tools";
 
-import { FeatureNotSupportedError } from "@/llm/exceptions";
+import { uint8ArrayToBase64 } from "@/llm/content/image";
+import { APIError, FeatureNotSupportedError } from "@/llm/exceptions";
 import { ParamHandler } from "@/llm/providers/base";
 import { cacheWriteTokens } from "@/llm/providers/openai/_utils/cache-write";
 import { modelName } from "@/llm/providers/openai/model-id";
@@ -114,7 +115,7 @@ function encodeDocument(doc: Document): ResponseInputFile {
     case "text_document_source":
       return {
         type: "input_file",
-        file_data: `data:${source.mediaType};base64,${btoa(source.data)}`,
+        file_data: `data:${source.mediaType};base64,${uint8ArrayToBase64(new TextEncoder().encode(source.data))}`,
         filename: "document.txt",
       };
     case "url_document_source":
@@ -142,6 +143,7 @@ export function encodeToolSchema(tool: ToolSchema): FunctionTool {
       type: "object",
       properties: tool.parameters.properties as Record<string, unknown>,
       required: tool.parameters.required as string[] | undefined,
+      ...(tool.parameters.$defs && { $defs: tool.parameters.$defs }),
     },
     strict: tool.strict ?? null,
   };
@@ -540,6 +542,13 @@ export function decodeResponse(
   finishReason: FinishReason | null;
   usage: Usage | null;
 } {
+  if (response.status === "failed") {
+    throw new APIError(
+      `OpenAI response failed: ${response.error?.code ?? "unknown_error"}: ${response.error?.message ?? "no error message"}`,
+      { provider: "openai" },
+    );
+  }
+
   const content = decodeContent(response.output, includeThoughts);
   const finishReason = decodeFinishReason(response);
 

@@ -127,6 +127,42 @@ async def test_structured_stream_tool_mode_with_interleaved_regular_tool(
     assert response.parse() == Book(title="The Hobbit")
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize(
+    ("formattable", "serialized", "expected"),
+    [
+        (bool, "false", False),
+        (int, "0", 0),
+        (float, "0.0", 0.0),
+        (str, '""', ""),
+        (list[str], "[]", []),
+    ],
+    ids=["bool", "int", "float", "str", "list"],
+)
+async def test_structured_stream_yields_falsy_primitive_values(
+    asynchronous: bool, formattable: object, serialized: str, expected: object
+) -> None:
+    """Falsy primitive outputs (False, 0, "", []) are yielded like any other value."""
+    chunks = [
+        llm.TextStartChunk(),
+        llm.TextChunk(delta=f'{{"output": {serialized}}}'),
+        llm.TextEndChunk(),
+    ]
+    format = llm.format(cast(Any, formattable), mode="json")
+
+    if asynchronous:
+        async_response = create_async_stream_response_with_format(
+            chunks=chunks, format=format
+        )
+        partials = [partial async for partial in async_response.structured_stream()]
+    else:
+        response = create_sync_stream_response_with_format(chunks=chunks, format=format)
+        partials = list(response.structured_stream())
+
+    assert partials == [expected]
+
+
 class TestStructuredStreamSync:
     """Test synchronous structured streaming."""
 
@@ -594,3 +630,59 @@ async def test_structured_stream_replay_prefix(
         assert response.consumed
 
     assert [getattr(item, "title", None) for item in prefix] == ["A", "AB", "ABC"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("first_reader", ["fresh", "drained", "paused"])
+@pytest.mark.parametrize(
+    ("formattable", "serialized", "expected"),
+    [
+        (bool, "false", False),
+        (int, "0", 0),
+        (float, "0.0", 0.0),
+        (str, '""', ""),
+        (list[str], "[]", []),
+    ],
+    ids=["bool", "int", "float", "str", "list"],
+)
+async def test_structured_stream_replay_falsy_primitives(
+    asynchronous: bool,
+    first_reader: str,
+    formattable: object,
+    serialized: str,
+    expected: object,
+) -> None:
+    """Drained and paused readers replay falsy primitive outputs without dropping them."""
+    chunks: list[llm.StreamResponseChunk] = [
+        llm.TextStartChunk(),
+        llm.TextChunk(delta='{"output": '),
+        llm.TextChunk(delta=f"{serialized}}}"),
+        llm.TextEndChunk(),
+    ]
+    format = llm.format(cast(Any, formattable), mode="json")
+    partials: list[object] = []
+
+    if asynchronous:
+        async_response = create_async_stream_response_with_format(chunks, format)
+        async_reader = async_response.structured_stream()
+        if first_reader == "paused":
+            first = await anext(async_reader, None)
+            if first is not None:
+                partials.append(first)
+        if first_reader != "fresh":
+            await async_response.finish()
+        partials.extend([item async for item in async_reader])
+    else:
+        response = create_sync_stream_response_with_format(chunks, format)
+        reader = response.structured_stream()
+        if first_reader == "paused":
+            first = next(reader, None)
+            if first is not None:
+                partials.append(first)
+        if first_reader != "fresh":
+            response.finish()
+        partials.extend(reader)
+
+    assert partials
+    assert partials[-1] == expected

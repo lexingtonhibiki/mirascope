@@ -1,15 +1,14 @@
+import {
+  FinishReason as GoogleFinishReason,
+  GenerateContentResponse,
+} from "@google/genai";
+import { describe, it, expect } from "vitest";
 /**
  * Unit tests for Google provider utilities.
  *
  * Note: Most encoding/decoding tests are covered by e2e tests in tests/e2e/.
  * These tests focus on error mapping and thinking config encoding.
  */
-
-import {
-  FinishReason as GoogleFinishReason,
-  GenerateContentResponse,
-} from "@google/genai";
-import { describe, it, expect } from "vitest";
 
 import type { AssistantMessage } from "@/llm/messages";
 import type { ToolSchema } from "@/llm/tools/tool-schema";
@@ -25,8 +24,10 @@ import {
   APIError,
   FeatureNotSupportedError,
 } from "@/llm/exceptions";
+import { defineFormat } from "@/llm/formatting";
 import { user } from "@/llm/messages";
 import { FinishReason } from "@/llm/responses/finish-reason";
+import { WebSearchTool } from "@/llm/tools";
 
 import {
   mapGoogleErrorByStatus,
@@ -351,6 +352,68 @@ describe("document encoding", () => {
     });
   });
 
+  it("encodes Latin-1 text document source as UTF-8 base64 inlineData", () => {
+    const text = "Café résumé";
+    const doc: Document = {
+      type: "document",
+      source: {
+        type: "text_document_source",
+        data: text,
+        mediaType: "text/plain",
+      },
+    };
+    const messages = [user(["Read this", doc])];
+
+    const params = buildRequestParams(
+      "google/gemini-2.5-flash",
+      messages,
+      undefined,
+      undefined,
+      {},
+    );
+
+    const contents = params.contents as Array<{ parts?: unknown[] }>;
+    const parts = contents[0]?.parts;
+    expect(parts).toHaveLength(2);
+    expect(parts?.[1]).toEqual({
+      inlineData: {
+        data: Buffer.from(text, "utf-8").toString("base64"),
+        mimeType: "text/plain",
+      },
+    });
+  });
+
+  it("encodes non-Latin1 Unicode text document source as UTF-8 base64 inlineData", () => {
+    const text = "Hello 日本語 🚀";
+    const doc: Document = {
+      type: "document",
+      source: {
+        type: "text_document_source",
+        data: text,
+        mediaType: "text/plain",
+      },
+    };
+    const messages = [user(["Read this", doc])];
+
+    const params = buildRequestParams(
+      "google/gemini-2.5-flash",
+      messages,
+      undefined,
+      undefined,
+      {},
+    );
+
+    const contents = params.contents as Array<{ parts?: unknown[] }>;
+    const parts = contents[0]?.parts;
+    expect(parts).toHaveLength(2);
+    expect(parts?.[1]).toEqual({
+      inlineData: {
+        data: Buffer.from(text, "utf-8").toString("base64"),
+        mimeType: "text/plain",
+      },
+    });
+  });
+
   it("throws FeatureNotSupportedError for URL document source", () => {
     const doc = Document.fromUrl("https://example.com/doc.pdf");
     const messages = [user(["Read this", doc])];
@@ -571,4 +634,53 @@ describe("decodeResponse usage", () => {
 
     expect(usage?.inputTokens).toBe(100);
   });
+});
+
+it.each([
+  GoogleFinishReason.SAFETY,
+  GoogleFinishReason.RECITATION,
+  GoogleFinishReason.BLOCKLIST,
+  GoogleFinishReason.PROHIBITED_CONTENT,
+  GoogleFinishReason.SPII,
+])("handles %s refusals and hidden thoughts", (finishReason) => {
+  const response = new GenerateContentResponse();
+  response.candidates = [
+    {
+      finishReason,
+      content: { role: undefined, parts: [{ thought: true, text: "hidden" }] },
+    },
+  ];
+  const result = decodeResponse(response, "google/gemini-2.5-flash", false);
+  expect(result.finishReason).toBe(FinishReason.REFUSAL);
+  expect(result.assistantMessage.content).toEqual([]);
+  expect(result.assistantMessage.rawMessage).not.toHaveProperty("role");
+});
+
+it("sends recursive strict output as an independent JSON Schema", () => {
+  const format = defineFormat({
+    mode: "strict",
+    __schema: {
+      type: "object",
+      properties: { children: { type: "array", items: { $ref: "#" } } },
+      required: ["children"],
+      additionalProperties: false,
+    },
+  });
+  const params = buildRequestParams(
+    "google/gemini-2.5-flash",
+    [user("tree")],
+    undefined,
+    format,
+  );
+  expect(params.config?.responseMimeType).toBe("application/json");
+  expect(params.config?.responseJsonSchema).toEqual(format.schema);
+  expect(params.config?.responseJsonSchema).not.toBe(format.schema);
+  expect(() =>
+    buildRequestParams(
+      "google/gemini-2.5-flash",
+      [user("tree")],
+      [new WebSearchTool()],
+      format,
+    ),
+  ).toThrow(FeatureNotSupportedError);
 });

@@ -648,9 +648,14 @@ class BaseSyncStreamResponse(BaseStreamResponse[ChunkIterator, ToolkitT, Formatt
         for chunk in self.chunk_stream():
             if chunk.type == "text_chunk":
                 text += chunk.delta
-                partial = _utils.parse_partial_json(text, formattable)
-                if partial:
-                    yield cast(Partial[FormattableT], partial)
+                # `parse_partial_json` returns None until the JSON can be parsed.
+                # Compare against None: a primitive output may be falsy (0, "").
+                partial = cast(
+                    "Partial[FormattableT] | None",
+                    _utils.parse_partial_json(text, formattable),
+                )
+                if partial is not None:
+                    yield partial
 
 
 class BaseAsyncStreamResponse(
@@ -908,6 +913,11 @@ class BaseAsyncStreamResponse(
         async for chunk in self.chunk_stream():
             if chunk.type == "text_chunk":
                 text += chunk.delta
-                partial = _utils.parse_partial_json(text, formattable)
-                if partial:
-                    yield cast(Partial[FormattableT], partial)
+                # `parse_partial_json` returns None until the JSON can be parsed.
+                # Compare against None: a primitive output may be falsy (0, "").
+                partial = cast(
+                    "Partial[FormattableT] | None",
+                    _utils.parse_partial_json(text, formattable),
+                )
+                if partial is not None:
+                    yield partial
