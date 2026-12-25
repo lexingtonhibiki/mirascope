@@ -6,7 +6,7 @@
  * and provide their specific configuration.
  */
 
-import OpenAI from "openai";
+import type OpenAI from "openai";
 
 import type { Context } from "@/llm/context";
 import type { Format } from "@/llm/formatting";
@@ -15,7 +15,7 @@ import type { Params } from "@/llm/models";
 import type { Tools, ContextTools } from "@/llm/tools";
 
 import { BaseProvider } from "@/llm/providers/base";
-import { OPENAI_ERROR_MAP } from "@/llm/providers/openai/_utils/errors";
+import { openaiErrorMap } from "@/llm/providers/openai/_utils/errors";
 import {
   buildRequestParams,
   decodeResponse,
@@ -29,6 +29,7 @@ import { Response } from "@/llm/responses";
 import { ContextResponse } from "@/llm/responses/context-response";
 import { ContextStreamResponse } from "@/llm/responses/context-stream-response";
 import { StreamResponse } from "@/llm/responses/stream-response";
+import { openai } from "@/optional-dependencies";
 
 /**
  * Configuration for initializing an OpenAI-compatible provider.
@@ -61,8 +62,8 @@ interface BaseOpenAICompletionsProviderConfig {
  */
 export abstract class BaseOpenAICompletionsProvider extends BaseProvider {
   abstract readonly id: string;
-  protected readonly errorMap = OPENAI_ERROR_MAP;
-  protected readonly client: OpenAI;
+  protected readonly errorMap = openaiErrorMap();
+  private readonly client: OpenAI;
 
   constructor(config: BaseOpenAICompletionsProviderConfig) {
     super();
@@ -75,6 +76,7 @@ export abstract class BaseOpenAICompletionsProvider extends BaseProvider {
     }
     /* v8 ignore stop */
 
+    const OpenAI = openai().default;
     this.client = new OpenAI({
       apiKey: effectiveApiKey,
       baseURL: config.baseURL,
@@ -127,6 +129,7 @@ export abstract class BaseOpenAICompletionsProvider extends BaseProvider {
     params?: Params;
   }): Promise<Response> {
     const apiModelName = this.modelName(args.modelId);
+    const providerModelName = this.providerModelName(args.modelId);
     const featureInfo = this.modelFeatureInfo(args.modelId);
     const requestParams = buildRequestParams(
       apiModelName,
@@ -136,6 +139,8 @@ export abstract class BaseOpenAICompletionsProvider extends BaseProvider {
       args.params,
       featureInfo,
       this.requestModelName(apiModelName),
+      this.id,
+      providerModelName,
     );
 
     const openaiResponse =
@@ -143,15 +148,17 @@ export abstract class BaseOpenAICompletionsProvider extends BaseProvider {
 
     const { assistantMessage, finishReason, usage } = decodeResponse(
       openaiResponse,
-      apiModelName,
+      args.modelId,
+      this.id,
+      providerModelName,
     );
 
     return new Response({
       raw: openaiResponse,
       providerId: this.id,
       modelId: args.modelId,
-      providerModelName: this.providerModelName(args.modelId),
-      params: args.params ?? {},
+      providerModelName,
+      params: args.params,
       tools: args.tools,
       format: args.format,
       inputMessages: args.messages,
@@ -172,6 +179,7 @@ export abstract class BaseOpenAICompletionsProvider extends BaseProvider {
     params?: Params;
   }): Promise<StreamResponse> {
     const apiModelName = this.modelName(args.modelId);
+    const providerModelName = this.providerModelName(args.modelId);
     const featureInfo = this.modelFeatureInfo(args.modelId);
     const requestParams = buildRequestParams(
       apiModelName,
@@ -181,6 +189,8 @@ export abstract class BaseOpenAICompletionsProvider extends BaseProvider {
       args.params,
       featureInfo,
       this.requestModelName(apiModelName),
+      this.id,
+      providerModelName,
     );
 
     const stream = await this.client.chat.completions.create({
@@ -194,8 +204,8 @@ export abstract class BaseOpenAICompletionsProvider extends BaseProvider {
     return new StreamResponse({
       providerId: this.id,
       modelId: args.modelId,
-      providerModelName: this.providerModelName(args.modelId),
-      params: args.params ?? /* v8 ignore next */ {},
+      providerModelName,
+      params: args.params,
       tools: args.tools,
       format: args.format,
       inputMessages: args.messages,
@@ -215,6 +225,7 @@ export abstract class BaseOpenAICompletionsProvider extends BaseProvider {
     params?: Params;
   }): Promise<ContextResponse<DepsT>> {
     const apiModelName = this.modelName(args.modelId);
+    const providerModelName = this.providerModelName(args.modelId);
     const featureInfo = this.modelFeatureInfo(args.modelId);
     const requestParams = buildRequestParams(
       apiModelName,
@@ -224,6 +235,8 @@ export abstract class BaseOpenAICompletionsProvider extends BaseProvider {
       args.params,
       featureInfo,
       this.requestModelName(apiModelName),
+      this.id,
+      providerModelName,
     );
 
     const openaiResponse =
@@ -231,15 +244,17 @@ export abstract class BaseOpenAICompletionsProvider extends BaseProvider {
 
     const { assistantMessage, finishReason, usage } = decodeResponse(
       openaiResponse,
-      apiModelName,
+      args.modelId,
+      this.id,
+      providerModelName,
     );
 
     return new ContextResponse({
       raw: openaiResponse,
       providerId: this.id,
       modelId: args.modelId,
-      providerModelName: this.providerModelName(args.modelId),
-      params: args.params ?? /* v8 ignore next */ {},
+      providerModelName,
+      params: args.params,
       tools: args.tools,
       format: args.format,
       inputMessages: args.messages,
@@ -261,6 +276,7 @@ export abstract class BaseOpenAICompletionsProvider extends BaseProvider {
     params?: Params;
   }): Promise<ContextStreamResponse<DepsT>> {
     const apiModelName = this.modelName(args.modelId);
+    const providerModelName = this.providerModelName(args.modelId);
     const featureInfo = this.modelFeatureInfo(args.modelId);
     const requestParams = buildRequestParams(
       apiModelName,
@@ -270,6 +286,8 @@ export abstract class BaseOpenAICompletionsProvider extends BaseProvider {
       args.params,
       featureInfo,
       this.requestModelName(apiModelName),
+      this.id,
+      providerModelName,
     );
 
     const stream = await this.client.chat.completions.create({
@@ -283,8 +301,8 @@ export abstract class BaseOpenAICompletionsProvider extends BaseProvider {
     return new ContextStreamResponse({
       providerId: this.id,
       modelId: args.modelId,
-      providerModelName: this.providerModelName(args.modelId),
-      params: args.params ?? /* v8 ignore next */ {},
+      providerModelName,
+      params: args.params,
       tools: args.tools,
       format: args.format,
       inputMessages: args.messages,
